@@ -1,0 +1,50 @@
+{{- $ctx := dict "root" . "name" "ingress" }}
+{{- $name := .Release.Name }}
+{{- $selfsigned := eq .Values.ingress.tls "selfsigned" }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $name }}
+  labels: {{- include "labels" $ctx | nindent 4 }}
+  {{- if $selfsigned }}
+  annotations: { cert-manager.io/issuer: {{ $name }}-ca }
+  {{- end }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- if $selfsigned }}
+  tls: [{ hosts: [{{ .Values.ingress.host }}], secretName: {{ $name }}-tls }]
+  {{- end }}
+  rules:
+    - host: {{ .Values.ingress.host }}
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend: { service: { name: {{ $name }}-gateway, port: { name: http } } }
+          - path: /
+            pathType: Prefix
+            backend: { service: { name: {{ $name }}-web, port: { name: http } } }
+{{- if $selfsigned }}
+---
+# A private certificate authority: a self-signed root that signs the site's
+# certificate. Trust the root once and the browser accepts the site.
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata: { name: {{ $name }}-root }
+spec: { selfSigned: {} }
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: { name: {{ $name }}-ca }
+spec:
+  isCA: true
+  commonName: Sarkanyfogado local CA
+  secretName: {{ $name }}-ca
+  privateKey: { algorithm: ECDSA, size: 256 }
+  issuerRef: { kind: Issuer, name: {{ $name }}-root }
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata: { name: {{ $name }}-ca }
+spec: { ca: { secretName: {{ $name }}-ca } }
+{{- end }}

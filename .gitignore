@@ -1,0 +1,6 @@
+node_modules/
+.kubeconfig
+terraform/.terraform/
+terraform/*.tfstate*
+terraform/tfplan
+*.log

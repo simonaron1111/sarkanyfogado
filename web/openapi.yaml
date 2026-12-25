@@ -1,0 +1,61 @@
+openapi: 3.1.0
+info:
+  title: Sárkányfogadó API
+  version: "1"
+  description: >
+    D&D kampányok, játékalkalmak és élő asztalok. A verzió az útvonalban van
+    (/api/v1). Hibánál a válasz törzse {"error": "..."}.
+servers: [{ url: /api/v1 }]
+security: [{ token: [] }]
+paths:
+  /auth/register:
+    post: { summary: Regisztráció, security: [], requestBody: { $ref: "#/components/requestBodies/Register" }, responses: { "201": { description: Felhasználó és token }, "409": { description: Foglalt e-mail cím } } }
+  /auth/login:
+    post: { summary: Belépés, security: [], requestBody: { $ref: "#/components/requestBodies/Login" }, responses: { "200": { description: Felhasználó és token }, "401": { description: Hibás adatok } } }
+  /options:
+    get: { summary: Választható fajok és kasztok, security: [], responses: { "200": { description: Lista } } }
+  /characters:
+    get: { summary: Saját karakterek, responses: { "200": { description: Lista } } }
+    post: { summary: Új karakter; a szerver dobja a tulajdonságokat, requestBody: { $ref: "#/components/requestBodies/Character" }, responses: { "201": { description: A karakter } } }
+  /campaigns:
+    get: { summary: Kampányok (olvasási modell), responses: { "200": { description: Lista } } }
+    post: { summary: Új kampány, requestBody: { $ref: "#/components/requestBodies/Campaign" }, responses: { "201": { description: Azonosító } } }
+  /sessions:
+    get: { summary: Játékalkalmak a résztvevőkkel (olvasási modell), responses: { "200": { description: Lista } } }
+    post: { summary: Játékalkalom hirdetése, requestBody: { $ref: "#/components/requestBodies/Session" }, responses: { "201": { description: Azonosító }, "403": { description: Nem a te kampányod } } }
+  /sessions/{id}/join:
+    parameters: [{ $ref: "#/components/parameters/id" }]
+    post: { summary: Jelentkezés; elindítja a sagát, requestBody: { $ref: "#/components/requestBodies/Join" }, responses: { "202": { description: Elfogadva, az eredmény később derül ki }, "409": { description: Nincs hely vagy már nem nyitott } } }
+  /sessions/{id}/start:
+    parameters: [{ $ref: "#/components/parameters/id" }]
+    post: { summary: Játék indítása (kalandmester), responses: { "200": { description: Elindult }, "403": { description: Nem te vagy a kalandmester } } }
+  /sessions/{id}/cancel:
+    parameters: [{ $ref: "#/components/parameters/id" }]
+    post: { summary: Játékalkalom lemondása (kalandmester), responses: { "200": { description: Lemondva } } }
+  /sessions/{id}/timeline:
+    parameters: [{ $ref: "#/components/parameters/id" }]
+    get: { summary: A játékalkalom eseményei, responses: { "200": { description: Lista } } }
+  /enrollments/{id}/leave:
+    parameters: [{ $ref: "#/components/parameters/id" }]
+    post: { summary: Jelentkezés lemondása, responses: { "200": { description: Lemondva } } }
+  /heroes:
+    get: { summary: A húsz legtapasztaltabb hős, responses: { "200": { description: Lista } } }
+  /tables/{id}:
+    parameters: [{ $ref: "#/components/parameters/id" }]
+    get: { summary: Az élő asztal állapota és eseményei, parameters: [{ name: after, in: query, description: Csak az ennél későbbi sorszámú események, schema: { type: integer } }], responses: { "200": { description: Állapot }, "403": { description: Nem ülsz az asztalnál } } }
+  /tables/{id}/actions:
+    parameters: [{ $ref: "#/components/parameters/id" }]
+    post: { summary: Művelet az asztalnál, requestBody: { $ref: "#/components/requestBodies/Action" }, responses: { "201": { description: A keletkezett esemény }, "403": { description: Csak a kalandmester teheti } } }
+components:
+  securitySchemes:
+    token: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    id: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+  requestBodies:
+    Register: { content: { application/json: { schema: { type: object, required: [name, email, password], properties: { name: { type: string }, email: { type: string }, password: { type: string, minLength: 8 } } } } } }
+    Login: { content: { application/json: { schema: { type: object, required: [email, password], properties: { email: { type: string }, password: { type: string } } } } } }
+    Character: { content: { application/json: { schema: { type: object, required: [name, race, class], properties: { name: { type: string }, race: { type: string }, class: { type: string } } } } } }
+    Campaign: { content: { application/json: { schema: { type: object, required: [name, description], properties: { name: { type: string }, description: { type: string } } } } } }
+    Session: { content: { application/json: { schema: { type: object, required: [campaignId, title, startsAt, seats, minLevel, maxLevel], properties: { campaignId: { type: string, format: uuid }, title: { type: string }, startsAt: { type: string, format: date-time }, seats: { type: integer, minimum: 1, maximum: 8 }, minLevel: { type: integer }, maxLevel: { type: integer } } } } } }
+    Join: { content: { application/json: { schema: { type: object, required: [characterId], properties: { characterId: { type: string, format: uuid } } } } } }
+    Action: { content: { application/json: { schema: { type: object, required: [type], properties: { type: { enum: [say, roll, addMonster, rollInitiative, nextTurn, changeHp, close] }, text: { type: string }, notation: { type: string, examples: ["2d6+3"] }, label: { type: string }, name: { type: string }, hp: { type: integer }, armorClass: { type: integer }, id: { type: string }, delta: { type: integer }, xp: { type: integer } } } } } }

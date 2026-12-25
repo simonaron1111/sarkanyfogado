@@ -1,0 +1,104 @@
+{{- $ctx := dict "root" . "name" "rabbitmq" }}
+{{- $full := printf "%s-rabbitmq" .Release.Name }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}
+  labels: {{- include "labels" $ctx | nindent 4 }}
+data:
+  rabbitmq.conf: |
+    # "guest" does not exist, because another default user is configured.
+    default_user = sarkany
+    vm_memory_high_watermark.relative = 0.6
+    disk_free_limit.absolute = 100MB
+    log.console.level = warning
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}
+  labels: {{- include "labels" $ctx | nindent 4 }}
+spec:
+  selector: { {{ include "selector" $ctx }} }
+  ports:
+    - { name: amqp, port: 5672, targetPort: amqp }
+    - { name: management, port: 15672, targetPort: management }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-nodes
+  labels: {{- include "labels" $ctx | nindent 4 }}
+spec:
+  clusterIP: None # stable DNS name for the pod of the StatefulSet
+  selector: { {{ include "selector" $ctx }} }
+  ports: [{ name: amqp, port: 5672, targetPort: amqp }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $full }}
+  labels: {{- include "labels" $ctx | nindent 4 }}
+spec:
+  serviceName: {{ $full }}-nodes
+  selector: { matchLabels: { {{ include "selector" $ctx }} } }
+  template:
+    metadata:
+      labels: {{- include "labels" $ctx | nindent 8 }}
+      annotations: { checksum/config: {{ .Values.rabbitmq | toJson | sha256sum }} }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        {{- include "podSecurity" $ctx | nindent 8 }}
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: rabbitmq
+          image: {{ .Values.rabbitmq.image }}
+          securityContext: {{- include "containerSecurity" $ctx | nindent 12 }}
+          ports:
+            - { name: amqp, containerPort: 5672 }
+            - { name: management, containerPort: 15672 }
+          env:
+            # The data belongs to a node name, so the name must survive restarts.
+            - { name: RABBITMQ_NODENAME, value: rabbit@localhost }
+            - name: RABBITMQ_DEFAULT_USER
+              value: sarkany
+            - name: RABBITMQ_DEFAULT_PASS
+              valueFrom: { secretKeyRef: { name: {{ include "secretName" . }}, key: rabbitmq-password } }
+          volumeMounts:
+            # Only the data is on the volume. Kubernetes opens the files there to
+            # the group (fsGroup), and RabbitMQ refuses a cookie like that.
+            - { name: home, mountPath: /var/lib/rabbitmq }
+            - { name: data, mountPath: /var/lib/rabbitmq/mnesia, subPath: mnesia }
+            - { name: config, mountPath: /etc/rabbitmq/conf.d/20-app.conf, subPath: rabbitmq.conf }
+            - { name: tmp, mountPath: /tmp }
+          startupProbe:
+            tcpSocket: { port: amqp }
+            periodSeconds: 3
+            failureThreshold: 60
+          readinessProbe:
+            tcpSocket: { port: amqp }
+          livenessProbe:
+            exec: { command: [rabbitmq-diagnostics, -q, ping] }
+            periodSeconds: 60
+            timeoutSeconds: 20
+          resources: {{- toYaml .Values.rabbitmq.resources | nindent 12 }}
+      volumes:
+        - name: config
+          configMap: { name: {{ $full }} }
+        - name: home
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with .Values.rabbitmq.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources: { requests: { storage: {{ .Values.rabbitmq.storage }} } }

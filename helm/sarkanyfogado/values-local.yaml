@@ -1,0 +1,4 @@
+# k3d on your own machine; the platform comes from ../../terraform.
+ingress:
+  host: sarkanyfogado.localhost
+  tls: selfsigned

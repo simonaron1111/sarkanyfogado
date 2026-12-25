@@ -1,0 +1,14 @@
+# The class cluster (sapi.click). The operator, Traefik and Let's Encrypt are
+# already there, and a namespace quota applies, so everything starts small.
+autoscaling:
+  minReplicas: 1
+  maxReplicas: 3
+gateway:
+  replicas: 1
+postgres:
+  storageClass: local-path
+rabbitmq:
+  storageClass: local-path
+ingress:
+  host: sarkanyfogado.simonaron.sapi.click
+  tls: controller

@@ -1,0 +1,25 @@
+{{- range $name, $_ := .Values.services }}
+# The database of the {{ $name }} service, run by the CloudNativePG operator. No
+# other service has its password, and the network policy blocks them as well.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: {{ $.Release.Name }}-{{ $name }}-db
+  labels: {{- include "labels" (dict "root" $ "name" (printf "%s-db" $name)) | nindent 4 }}
+  annotations:
+    # `helm uninstall` leaves the data alone; delete the cluster by hand if needed.
+    helm.sh/resource-policy: keep
+spec:
+  instances: {{ $.Values.postgres.instances }}
+  bootstrap:
+    initdb: { database: {{ $name }}, owner: {{ $name }} }
+  storage:
+    size: {{ $.Values.postgres.storage }}
+    {{- with $.Values.postgres.storageClass }}
+    storageClass: {{ . }}
+    {{- end }}
+  postgresql:
+    parameters: { max_connections: "80", shared_buffers: 64MB }
+  resources: {{- toYaml $.Values.postgres.resources | nindent 4 }}
+---
+{{- end }}

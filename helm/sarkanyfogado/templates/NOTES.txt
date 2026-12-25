@@ -1,0 +1,5 @@
+Sárkányfogadó {{ .Values.images.tag }} telepítve ({{ .Release.Namespace }} névtér, {{ .Release.Revision }}. revízió).
+
+  Weboldal:  https://{{ .Values.ingress.host }}
+  Állapot:   kubectl get pods -n {{ .Release.Namespace }} -l app.kubernetes.io/instance={{ .Release.Name }}
+  RabbitMQ:  kubectl port-forward -n {{ .Release.Namespace }} svc/{{ .Release.Name }}-rabbitmq 15672

@@ -1,0 +1,59 @@
+{{- /* Incoming traffic is refused unless a rule below allows it. */ -}}
+{{- $r := .Release.Name }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: {{ $r }}-default-deny }
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/instance: {{ $r }} } }
+  policyTypes: [Ingress]
+---
+# Only the web server and the gateway are reachable from other namespaces,
+# which is where the ingress controller runs.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: {{ $r }}-entry }
+spec:
+  podSelector:
+    matchExpressions:
+      - { key: app.kubernetes.io/name, operator: In, values: [{{ $r }}-web, {{ $r }}-gateway] }
+  ingress:
+    - from: [{ namespaceSelector: {} }]
+      ports: [{ port: 8080 }]
+---
+# The services trust the X-User-Id header, so only the gateway may call them.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: {{ $r }}-services }
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/instance: {{ $r }}, sarkanyfogado/tier: service } }
+  ingress:
+    - from: [{ podSelector: { matchLabels: { app.kubernetes.io/name: {{ $r }}-gateway } } }]
+      ports: [{ port: {{ .Values.servicePort }} }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: {{ $r }}-rabbitmq }
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: {{ $r }}-rabbitmq } }
+  ingress:
+    - from: [{ podSelector: { matchLabels: { app.kubernetes.io/instance: {{ $r }}, sarkanyfogado/tier: service } } }]
+      ports: [{ port: 5672 }]
+{{- range $name, $_ := .Values.services }}
+---
+# The {{ $name }} database answers its own service, its replicas and the operator.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: {{ $r }}-{{ $name }}-db }
+spec:
+  podSelector: { matchLabels: { cnpg.io/cluster: {{ $r }}-{{ $name }}-db } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: {{ $r }}-{{ $name }} } }
+        - podSelector: { matchLabels: { cnpg.io/cluster: {{ $r }}-{{ $name }}-db } }
+      ports: [{ port: 5432 }]
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: {{ $.Values.postgres.operatorNamespace }} } }
+        - podSelector: { matchLabels: { cnpg.io/cluster: {{ $r }}-{{ $name }}-db } }
+      ports: [{ port: 8000 }, { port: 5432 }]
+{{- end }}

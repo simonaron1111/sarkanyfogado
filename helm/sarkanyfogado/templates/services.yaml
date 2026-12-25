@@ -1,0 +1,104 @@
+{{- range $name, $_ := .Values.services }}
+{{- $ctx := dict "root" $ "name" $name }}
+{{- $full := printf "%s-%s" $.Release.Name $name }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $full }}
+  labels: {{- include "labels" $ctx | nindent 4 }}
+spec:
+  # No replicas here: the HorizontalPodAutoscaler owns that number.
+  selector: { matchLabels: { {{ include "selector" $ctx }} } }
+  strategy:
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
+  template:
+    metadata:
+      labels:
+        {{- include "labels" $ctx | nindent 8 }}
+        sarkanyfogado/tier: service
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: {{- include "podSecurity" $ctx | nindent 8 }}
+      {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      topologySpreadConstraints: {{- include "spread" $ctx | nindent 8 }}
+      containers:
+        - name: {{ $name }}
+          image: "{{ $.Values.images.registry }}/{{ $name }}:{{ $.Values.images.tag }}"
+          imagePullPolicy: {{ $.Values.images.pullPolicy }}
+          securityContext: {{- include "containerSecurity" $ctx | nindent 12 }}
+          ports: [{ name: http, containerPort: {{ $.Values.servicePort }} }]
+          env:
+            - { name: PORT, value: {{ $.Values.servicePort | quote }} }
+            # Its own database; the operator generated this secret.
+            - name: DATABASE_URL
+              valueFrom: { secretKeyRef: { name: {{ $full }}-db-app, key: uri } }
+            - name: AMQP_URL
+              valueFrom: { secretKeyRef: { name: {{ include "secretName" $ }}, key: amqp-url } }
+            {{- if eq $name "identity" }}
+            - { name: JWT_KEY_FILE, value: /secrets/jwt.key }
+          volumeMounts: [{ name: jwt, mountPath: /secrets, readOnly: true }]
+            {{- end }}
+          # The database may still be starting on the first install.
+          startupProbe:
+            httpGet: { path: /health/live, port: http }
+            periodSeconds: 2
+            failureThreshold: 60
+          livenessProbe:
+            httpGet: { path: /health/live, port: http }
+            timeoutSeconds: 3
+          readinessProbe:
+            httpGet: { path: /health/ready, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 3
+          lifecycle: {{- include "drain" . | nindent 12 }}
+          resources: {{- toYaml $.Values.serviceResources | nindent 12 }}
+      {{- if eq $name "identity" }}
+      volumes:
+        - name: jwt
+          secret:
+            secretName: {{ include "secretName" $ }}
+            items: [{ key: jwt.key, path: jwt.key }]
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}
+  labels: {{- include "labels" $ctx | nindent 4 }}
+spec:
+  selector: { {{ include "selector" $ctx }} }
+  ports: [{ name: http, port: 80, targetPort: http }]
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ $full }}
+  labels: {{- include "labels" $ctx | nindent 4 }}
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: {{ $full }} }
+  minReplicas: {{ $.Values.autoscaling.minReplicas }}
+  maxReplicas: {{ $.Values.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: {{ $.Values.autoscaling.targetCPU }} }
+  behavior:
+    scaleDown: { stabilizationWindowSeconds: 60 }
+---
+{{- if gt (int $.Values.autoscaling.minReplicas) 1 }}
+# While a node is drained, at least one replica keeps running.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $full }}
+  labels: {{- include "labels" $ctx | nindent 4 }}
+spec:
+  minAvailable: 1
+  selector: { matchLabels: { {{ include "selector" $ctx }} } }
+---
+{{- end }}
+{{- end }}

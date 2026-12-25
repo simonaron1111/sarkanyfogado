@@ -1,0 +1,85 @@
+# Defaults. values-local.yaml and values-sapi.yaml override what differs.
+images:
+  registry: sarkanyfogado
+  tag: dev
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# One entry = one Deployment, Service, HPA and disruption budget, plus its own
+# PostgreSQL cluster.
+services:
+  identity: {}
+  campaign: {}
+  character: {}
+  table: {}
+  journal: {}
+
+servicePort: 3000
+serviceResources:
+  requests: { cpu: 25m, memory: 96Mi }
+  limits: { cpu: 300m, memory: 256Mi }
+
+autoscaling:
+  minReplicas: 2
+  maxReplicas: 5
+  targetCPU: 70   # percent of the CPU request
+
+web:
+  replicas: 1
+  resources:
+    requests: { cpu: 10m, memory: 16Mi }
+    limits: { cpu: 100m, memory: 64Mi }
+
+postgres:
+  instances: 1          # 3 = one primary and two replicas with automatic failover
+  storage: 1Gi
+  storageClass: ""      # empty = the cluster's default
+  resources:
+    requests: { cpu: 25m, memory: 128Mi }
+    limits: { cpu: 500m, memory: 384Mi }
+  # Where the CloudNativePG operator runs; it must reach the databases.
+  operatorNamespace: cnpg-system
+
+rabbitmq:
+  image: rabbitmq:4.4-management
+  storage: 1Gi
+  storageClass: ""
+  resources:
+    requests: { cpu: 50m, memory: 256Mi }
+    limits: { cpu: 500m, memory: 512Mi }
+
+ingress:
+  className: traefik
+  host: sarkanyfogado.localhost
+  # selfsigned: cert-manager issues a certificate from a private CA (local use)
+  # controller: the ingress controller takes care of it (class cluster)
+  tls: selfsigned
+
+gateway:
+  image: krakend:2.13.11
+  replicas: 2
+  resources:
+    requests: { cpu: 25m, memory: 64Mi }
+    limits: { cpu: 300m, memory: 192Mi }
+  # The public API. Everything that is not listed here is unreachable from
+  # outside. `public` endpoints need no token. `perClient` limits the requests
+  # per second of one client, `perMinute` the requests per minute.
+  endpoints:
+    - { method: POST, path: /auth/register, service: identity, backend: /register, public: true, perMinute: 60 }
+    - { method: POST, path: /auth/login, service: identity, backend: /login, public: true, perMinute: 60 }
+    - { method: GET, path: /options, service: character, public: true }
+    - { method: GET, path: /characters, service: character }
+    - { method: POST, path: /characters, service: character }
+    - { method: POST, path: /campaigns, service: campaign }
+    - { method: POST, path: /sessions, service: campaign }
+    - { method: POST, path: "/sessions/{id}/join", service: campaign }
+    - { method: POST, path: "/sessions/{id}/start", service: campaign }
+    - { method: POST, path: "/sessions/{id}/cancel", service: campaign }
+    - { method: POST, path: "/enrollments/{id}/leave", service: campaign }
+    - { method: GET, path: /campaigns, service: journal }
+    - { method: GET, path: /sessions, service: journal }
+    - { method: GET, path: "/sessions/{id}/timeline", service: journal }
+    - { method: GET, path: /heroes, service: journal }
+    - { method: GET, path: "/tables/{id}", service: table, query: [after] }
+    - { method: POST, path: "/tables/{id}/actions", service: table }
+  perClient: 20

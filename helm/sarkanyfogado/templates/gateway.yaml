@@ -1,0 +1,93 @@
+{{- $ctx := dict "root" . "name" "gateway" }}
+{{- $full := printf "%s-gateway" .Release.Name }}
+{{- $host := printf "http://%s-%%s" .Release.Name }}
+{{- $endpoints := list }}
+{{- range .Values.gateway.endpoints }}
+  {{- /* Without a token the client is recognised by the address Traefik reports.
+         The capacity is the size of a burst; KrakenD needs it spelled out. */}}
+  {{- $rate := .perMinute | default $.Values.gateway.perClient }}
+  {{- $limit := dict "client_max_rate" $rate "client_capacity" $rate "every" (ternary "1m" "1s" (hasKey . "perMinute"))
+    "strategy" "header" "key" (ternary "X-Real-Ip" "Authorization" (.public | default false)) }}
+  {{- $extra := dict "qos/ratelimit/router" $limit }}
+  {{- $headers := list "Content-Type" }}
+  {{- if not .public }}
+    {{- $headers = append $headers "X-User-Id" }}
+    {{- $_ := set $extra "auth/validator" (dict
+      "alg" "ES256" "audience" (list "sarkanyfogado") "issuer" "sarkanyfogado"
+      "jwk_url" (printf "%s/jwks.json" (printf $host "identity")) "disable_jwk_security" true
+      "cache" true "cache_duration" 300
+      "propagate_claims" (list (list "sub" "X-User-Id"))) }}
+  {{- end }}
+  {{- /* Opens after 3 errors in a row and tries again after 10 s. The interval must
+         be longer than 3 timeouts (5 s each), or the count restarts too early. */}}
+  {{- $breaker := dict "name" .service "interval" 60 "timeout" 10 "max_errors" 3 "log_status_change" true }}
+  {{- $endpoint := dict
+    "endpoint" (printf "/api/v1%s" .path) "method" .method "output_encoding" "no-op"
+    "input_headers" $headers "extra_config" $extra
+    "backend" (list (dict
+      "host" (list (printf $host .service)) "url_pattern" (.backend | default .path) "method" .method
+      "encoding" "no-op" "extra_config" (dict "qos/circuit-breaker" $breaker))) }}
+  {{- with .query }}{{- $_ := set $endpoint "input_query_strings" . }}{{- end }}
+  {{- $endpoints = append $endpoints $endpoint }}
+{{- end }}
+{{- $config := dict
+  "version" 3 "name" "sarkanyfogado" "port" 8080 "timeout" "5s" "endpoints" $endpoints
+  "extra_config" (dict
+    "telemetry/logging" (dict "level" "WARNING" "prefix" "[GATEWAY]" "stdout" true)
+    "router" (dict "return_error_msg" true "disable_access_log" true)) }}
+# The API gateway: token check, rate limits, circuit breakers and routing,
+# generated from gateway.endpoints in values.yaml.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}
+  labels: {{- include "labels" $ctx | nindent 4 }}
+data:
+  krakend.json: |
+    {{- $config | toPrettyJson | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $full }}
+  labels: {{- include "labels" $ctx | nindent 4 }}
+spec:
+  replicas: {{ .Values.gateway.replicas }}
+  selector: { matchLabels: { {{ include "selector" $ctx }} } }
+  strategy:
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
+  template:
+    metadata:
+      labels: {{- include "labels" $ctx | nindent 8 }}
+      # A changed configuration changes the pod template, which triggers a rollout.
+      annotations: { checksum/config: {{ $config | toJson | sha256sum }} }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        {{- include "podSecurity" $ctx | nindent 8 }}
+        runAsUser: 1000
+      topologySpreadConstraints: {{- include "spread" $ctx | nindent 8 }}
+      containers:
+        - name: krakend
+          image: {{ .Values.gateway.image }}
+          args: [run, -c, /etc/krakend/krakend.json]
+          securityContext: {{- include "containerSecurity" $ctx | nindent 12 }}
+          ports: [{ name: http, containerPort: 8080 }]
+          readinessProbe: { httpGet: { path: /__health, port: http }, periodSeconds: 5 }
+          livenessProbe: { httpGet: { path: /__health, port: http } }
+          volumeMounts: [{ name: config, mountPath: /etc/krakend }]
+          lifecycle: {{- include "drain" . | nindent 12 }}
+          resources: {{- toYaml .Values.gateway.resources | nindent 12 }}
+      volumes:
+        - name: config
+          configMap: { name: {{ $full }} }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}
+  labels: {{- include "labels" $ctx | nindent 4 }}
+spec:
+  selector: { {{ include "selector" $ctx }} }
+  ports: [{ name: http, port: 80, targetPort: http }]
