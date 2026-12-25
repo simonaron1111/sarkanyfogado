@@ -25,7 +25,7 @@ Vizsga előtt: `npm run down`, majd `npm run up`, így üres hirdetőtáblával 
 4. **Asztal.** Indítsd el a játékot, dobj kockát, adj hozzá szörnyet, majd zárd le tapasztalattal. A hős szintet lép.
 5. **Hibatűrés.** `npm run chaos` (kb. 1 perc, közben lehet magyarázni).
 6. **Skálázás.** `npm run load`: az `identity` podjainak száma nő.
-7. **CI/CD.** Az utolsó futás a GitHub Actions oldalán.
+7. **CI/CD.** Az utolsó futás a [GitHub Actions](https://github.com/simonaron1111/sarkanyfogado/actions) oldalán, és az általa telepített élő oldal: https://sarkanyfogado.simonaron.sapi.click
 
 A kubectl parancsokhoz: `$env:KUBECONFIG = "$PWD\.kubeconfig"` (PowerShell).
 

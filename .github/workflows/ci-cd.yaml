@@ -119,5 +119,7 @@ jobs:
             -f helm/sarkanyfogado/values-sapi.yaml \
             --set images.registry=${{ needs.publish.outputs.registry }} --set images.tag=${{ github.sha }} \
             --rollback-on-failure --timeout 8m
+      # On the first deployment DNS and the certificate take a minute or two.
+      - run: curl -fsS -o /dev/null --retry 60 --retry-delay 5 --retry-all-errors https://sarkanyfogado.simonaron.sapi.click/
       - run: npm run e2e
         env: { BASE_URL: "https://sarkanyfogado.simonaron.sapi.click" }

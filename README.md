@@ -3,6 +3,8 @@
 D&D kampányok szervezése és online játékasztal, mikroszolgáltatásokkal, Kubernetesen.
 Projektmunka a *Mikroszervizek és Kubernetes* tárgyhoz (Simon Áron, Sapientia EMTE).
 
+Élőben: https://sarkanyfogado.simonaron.sapi.click
+
 A kalandmester kampányt indít, és játékalkalmakat hirdet. A játékosok hőst készítenek, és jelentkeznek vele. Ha elindul a játék, közös asztalhoz ülnek: csevegés, kockadobás, kezdeményezés, életerő. A végén a hősök tapasztalatot kapnak, és szintet lépnek.
 
 ## Felépítés
@@ -88,4 +90,4 @@ Fürt nélkül is futtatható: `npm run typecheck` és `npm test`.
 3. **publish** (csak `main`): x86 és ARM képfájlok a GitHub Container Registrybe
 4. **deploy** (csak `main`): `helm upgrade` a `sapi.click` fürtre, hiba esetén visszaállítással, utána e2e tesztek élesben
 
-A 4. lépéshez a GitHub tárolóban kell egy `sapi` nevű environment a `KUBECONFIG_SAPI` titokkal, és egy `DEPLOY=true` változó. A GHCR csomagokat egyszer nyilvánossá kell tenni, vagy `imagePullSecrets` értéket kell megadni.
+A 4. lépés beállításai a GitHub tárolóban: a `DEPLOY=true` változó, és a `sapi` nevű environment a `KUBECONFIG_SAPI` titokkal. A titkot csak a `main` ág futásai érik el. A képfájlok nyilvánosak, ezért a fürt jelszó nélkül tölti le őket.
